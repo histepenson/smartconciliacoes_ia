@@ -7,31 +7,29 @@ o risco de alucinacao sobre numeros financeiros: o calculo e' sempre feito
 em Python; a IA so' redige.
 """
 import logging
-from pathlib import Path
 
 from core.config import settings
+from db import SessionLocal
 from schemas.analise import DiagnosticoDivergencia
+from services import rag_service
 
 logger = logging.getLogger(__name__)
 
-_KNOWLEDGE_DIR = Path(__file__).parent.parent / "knowledge"
 
-_KNOWLEDGE_FILES: dict[str, str] = {
-    "fiscal": "pre_conferencia.md",
-    "nota_sft": "nota_sft.md",
-}
-
-
-def _carregar_conhecimento(dominio: str) -> str:
-    nome = _KNOWLEDGE_FILES.get(dominio)
-    if not nome:
-        return ""
-    caminho = _KNOWLEDGE_DIR / nome
+def _buscar_conhecimento(dominio: str, empresa_id: int | None, texto_consulta: str) -> tuple[str, list[str]]:
+    """Busca contexto no RAG (chunks + fontes) para o dominio/empresa. Sem
+    DATABASE_URL configurada, ou em caso de erro, degrada para "sem contexto
+    adicional" -- mesmo espirito do restante deste modulo com OPENAI_API_KEY."""
+    if SessionLocal is None:
+        return "", []
+    db = SessionLocal()
     try:
-        return caminho.read_text(encoding="utf-8")
+        return rag_service.buscar_contexto(db, dominio, empresa_id, texto_consulta)
     except Exception:
-        logger.warning("Nao foi possivel carregar knowledge/%s", nome)
-        return ""
+        logger.warning("Falha ao buscar contexto RAG para dominio=%s", dominio, exc_info=True)
+        return "", []
+    finally:
+        db.close()
 
 _SYSTEM_PROMPT = (
     "Você é a IA Smart Conciliações. Explique, em português do Brasil correto e "
@@ -47,6 +45,13 @@ _SYSTEM_PROMPT = (
     "se a causa já é objetiva (ex.: título não contabilizado, lançamento manual, "
     "título encontrado fora do match automático, lançado em outra conta), apenas "
     "confirme o fato em uma frase curta e diga a ação necessária em outra.\n\n"
+    "REFERÊNCIA DE DOCUMENTO (domínios financeiro e bancário): quando a descrição de "
+    "um motivo citar um número de documento, título, NF ou código (ex.: 'Documento "
+    "12345', 'Documento(s): 998-1'), esse número SEMPRE precisa aparecer na sua "
+    "explicação final -- nunca resuma a divergência apenas pelo valor (ex.: nunca "
+    "escreva só 'há uma diferença de R$ 450,00'; escreva 'o documento 12345 não tem "
+    "correspondência... diferença de R$ 450,00'). Se vários motivos citarem "
+    "documentos diferentes, cite os principais (até 3) em vez de omitir todos.\n\n"
     "DIAGNÓSTICO DE QUALIDADE DA CARGA (campo diagnostico_carga): Quando o payload "
     "contém 'diagnostico_carga', analise-o PRIMEIRO antes de qualquer outra coisa. "
     "Este campo descreve os parâmetros usados ao carregar os dados do Protheus e "
@@ -84,13 +89,19 @@ def _texto_fallback(diagnostico: DiagnosticoDivergencia, contexto: dict) -> str:
     return "Diagnostico:\n" + "\n".join(partes)
 
 
-def gerar_explicacao_nota(diagnostico: dict, contexto: dict) -> str:
+def gerar_explicacao_nota(
+    diagnostico: dict, contexto: dict, empresa_id: int | None = None
+) -> tuple[str, list[str]]:
     """
     Gera explicacao em linguagem natural para o diagnostico de uma nota SFT especifica
     que nao casou com o CT2. Mais simples que gerar_explicacao: o diagnostico ja vem
     estruturado pelo backend; a IA so' redige a explicacao final.
+
+    Retorna (explicacao, fontes) -- fontes lista os documentos do RAG usados.
     """
-    conhecimento = _carregar_conhecimento("nota_sft")
+    motivo = diagnostico.get("motivo", "")
+    texto_consulta = f"dominio: nota_sft\n{motivo}: {diagnostico.get('descricao', '')}"
+    conhecimento, fontes = _buscar_conhecimento("nota_sft", empresa_id, texto_consulta)
     system_prompt = (
         "Você é a IA Smart Conciliações. Explique, em português do Brasil correto e "
         "totalmente acentuado, de forma objetiva e técnica, por que uma nota fiscal "
@@ -105,7 +116,6 @@ def gerar_explicacao_nota(diagnostico: dict, contexto: dict) -> str:
             "\n\n---\nBASE DE CONHECIMENTO:\n\n" + conhecimento
         )
 
-    motivo = diagnostico.get("motivo", "")
     alertas = diagnostico.get("alertas") or []
     registros = diagnostico.get("registros") or []
     params = diagnostico.get("parametros_carga") or {}
@@ -116,11 +126,11 @@ def gerar_explicacao_nota(diagnostico: dict, contexto: dict) -> str:
             partes = [f"NF {contexto.get('nf')} nao encontrada na carga CT2 (lote={params.get('lote')})."]
             if alertas:
                 partes.append(alertas[0])
-            return " ".join(partes)
+            return " ".join(partes), fontes
         if motivo == "encontrado_com_divergencia":
             todos_probs = [p for r in registros for p in r.get("problemas", [])]
-            return f"NF encontrada na carga mas com divergencia: {'; '.join(todos_probs[:3]) or 'ver detalhes'}."
-        return diagnostico.get("descricao", "Sem informacao suficiente para diagnostico.")
+            return f"NF encontrada na carga mas com divergencia: {'; '.join(todos_probs[:3]) or 'ver detalhes'}.", fontes
+        return diagnostico.get("descricao", "Sem informacao suficiente para diagnostico."), fontes
 
     try:
         from openai import OpenAI
@@ -143,22 +153,27 @@ def gerar_explicacao_nota(diagnostico: dict, contexto: dict) -> str:
                 {"role": "user", "content": str(payload)},
             ],
         )
-        return (resposta.choices[0].message.content or "").strip()
+        return (resposta.choices[0].message.content or "").strip(), fontes
     except Exception:
         logger.exception("Falha ao gerar explicacao_nota via IA")
-        return diagnostico.get("descricao", "")
+        return diagnostico.get("descricao", ""), fontes
 
 
-def gerar_explicacao(diagnostico: DiagnosticoDivergencia, contexto: dict, dominio: str = "") -> str:
+def gerar_explicacao(
+    diagnostico: DiagnosticoDivergencia, contexto: dict, dominio: str = "", empresa_id: int | None = None
+) -> tuple[str, list[str]]:
+    motivos_dump = [m.model_dump() for m in diagnostico.motivos]
+    texto_consulta = rag_service.montar_texto_consulta(dominio, motivos_dump)
+    conhecimento, fontes = _buscar_conhecimento(dominio, empresa_id, texto_consulta)
+
     if not settings.OPENAI_API_KEY:
-        return _texto_fallback(diagnostico, contexto)
+        return _texto_fallback(diagnostico, contexto), fontes
 
     try:
         from openai import OpenAI
 
         client = OpenAI(api_key=settings.OPENAI_API_KEY)
 
-        conhecimento = _carregar_conhecimento(dominio)
         system_prompt = _SYSTEM_PROMPT
         if conhecimento:
             system_prompt = (
@@ -172,7 +187,7 @@ def gerar_explicacao(diagnostico: DiagnosticoDivergencia, contexto: dict, domini
         payload = {
             "contexto": {k: v for k, v in contexto.items() if k != "diagnostico_carga"},
             "diagnostico_carga": contexto.get("diagnostico_carga") or {},
-            "motivos": [m.model_dump() for m in diagnostico.motivos],
+            "motivos": motivos_dump,
             "valor_total_nao_conciliado_a": diagnostico.valor_total_nao_conciliado_a,
             "valor_total_nao_conciliado_b": diagnostico.valor_total_nao_conciliado_b,
         }
@@ -184,9 +199,8 @@ def gerar_explicacao(diagnostico: DiagnosticoDivergencia, contexto: dict, domini
                 {"role": "user", "content": str(payload)},
             ],
         )
-        return (resposta.choices[0].message.content or "").strip() or _texto_fallback(
-            diagnostico, contexto
-        )
+        texto = (resposta.choices[0].message.content or "").strip()
+        return (texto or _texto_fallback(diagnostico, contexto)), fontes
     except Exception:
         logger.exception("Falha ao gerar explicacao via IA Smart Conciliações -- usando fallback determinístico")
-        return _texto_fallback(diagnostico, contexto)
+        return _texto_fallback(diagnostico, contexto), fontes

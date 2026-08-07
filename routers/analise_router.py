@@ -16,6 +16,7 @@ class DiagnosticoNotaSftRequest(BaseModel):
     cliefor_sft: str = ""
     valor_sft: float = 0.0
     carga_id_ct2: int | None = None
+    empresa_id: int | None = None
     diagnostico: dict[str, Any] = {}
 
 
@@ -37,11 +38,14 @@ def analisar(req: AnalisarDivergenciaRequest):
     )
 
     explicacao = None
+    fontes: list[str] = []
     if req.gerar_explicacao_ia:
         contexto_ia = {**req.contexto, "diagnostico_carga": req.diagnostico_carga} if req.diagnostico_carga else req.contexto
-        explicacao = ia_service.gerar_explicacao(diagnostico, contexto_ia, dominio=req.dominio)
+        explicacao, fontes = ia_service.gerar_explicacao(
+            diagnostico, contexto_ia, dominio=req.dominio, empresa_id=req.empresa_id
+        )
 
-    return {"diagnostico": diagnostico, "explicacao": explicacao}
+    return {"diagnostico": diagnostico, "explicacao": explicacao, "fontes": fontes}
 
 
 @router.post(
@@ -49,11 +53,15 @@ def analisar(req: AnalisarDivergenciaRequest):
     summary="Explicar por que uma nota SFT especifica nao casou com o CT2",
 )
 def diagnosticar_nota_sft(req: DiagnosticoNotaSftRequest):
-    explicacao = ia_service.gerar_explicacao_nota(req.diagnostico, {
-        "nf": req.nf,
-        "filial_sft": req.filial_sft,
-        "cliefor_sft": req.cliefor_sft,
-        "valor_sft": req.valor_sft,
-        "carga_id_ct2": req.carga_id_ct2,
-    })
-    return {"explicacao": explicacao}
+    explicacao, fontes = ia_service.gerar_explicacao_nota(
+        req.diagnostico,
+        {
+            "nf": req.nf,
+            "filial_sft": req.filial_sft,
+            "cliefor_sft": req.cliefor_sft,
+            "valor_sft": req.valor_sft,
+            "carga_id_ct2": req.carga_id_ct2,
+        },
+        empresa_id=req.empresa_id,
+    )
+    return {"explicacao": explicacao, "fontes": fontes}

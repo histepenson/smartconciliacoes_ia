@@ -6,6 +6,12 @@ from pydantic import BaseModel
 class AnalisarDivergenciaRequest(BaseModel):
     dominio: Literal["fiscal", "financeiro", "bancario", "estoque", "impostos"]
 
+    # Empresa posicionada no conciliacao-api -- usado para segmentar o RAG
+    # (conhecimento global tem empresa_id=None; conhecimento especifico da
+    # empresa so' e' considerado quando bate com este valor). Opcional: sem
+    # ele, a busca usa so' o conhecimento global.
+    empresa_id: int | None = None
+
     # Contexto livre para exibicao na explicacao (ex.: lp_codigo, descricao,
     # status, total_ct2, total_sft, diferenca -- o que o chamador ja tiver
     # calculado sobre o grupo/periodo em analise).
@@ -55,3 +61,6 @@ class DiagnosticoDivergencia(BaseModel):
 class AnalisarDivergenciaResponse(BaseModel):
     diagnostico: DiagnosticoDivergencia
     explicacao: str | None = None
+    # Titulos dos documentos do RAG usados para compor a explicacao (para
+    # rastreabilidade/depuracao). Vazio quando o RAG nao contribuiu.
+    fontes: list[str] = []

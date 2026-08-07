@@ -20,6 +20,13 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-4o-mini"
 
+    # RAG -- banco Postgres dedicado (pgvector), segmentado do banco principal
+    # do conciliacao-api. Sem isso, a busca de conhecimento fica desabilitada
+    # e o diagnostico segue sem contexto adicional (so' o fallback determinístico).
+    DATABASE_URL: str = ""
+    EMBEDDING_MODEL: str = "text-embedding-3-small"
+    EMBEDDING_DIMENSIONS: int = 1536
+
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"
