@@ -4,7 +4,7 @@ from pydantic import BaseModel
 
 
 class AnalisarDivergenciaRequest(BaseModel):
-    dominio: Literal["fiscal", "financeiro", "bancario", "estoque", "impostos"]
+    dominio: Literal["fiscal", "financeiro", "bancario", "estoque", "impostos", "folha"]
 
     # Empresa posicionada no conciliacao-api -- usado para segmentar o RAG
     # (conhecimento global tem empresa_id=None; conhecimento especifico da
