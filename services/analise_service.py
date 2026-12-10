@@ -216,6 +216,23 @@ def _referencia_titulos(registros: list[dict], *campos: str) -> str:
     return f"{len(registros)} título(s) sem número identificado"
 
 
+def _ref_financeiro_fallback(reg: dict) -> str:
+    """
+    Referencia de documento para os casos financeiros SEM enriquecimento CT2
+    (SO_FINANCEIRO/SO_CONTABILIDADE/DIVERGENTE_VALOR "puros"). Tenta o numero
+    do titulo/lancamento nas listas de detalhe; se nao houver, cai no codigo
+    do cliente/fornecedor (sempre presente) em vez de deixar a causa sem
+    nenhuma referencia.
+    """
+    titulos = reg.get("lancamentos_financeiro_detalhes") or reg.get("registros_match_financeiro") or []
+    lancamentos = reg.get("lancamentos_razao_detalhes") or []
+    docs = _documentos(titulos, "documento") or _documentos(lancamentos, "documento")
+    if docs:
+        return f" Documento(s): {', '.join(docs)}."
+    codigo = str(reg.get("codigo") or "").strip()
+    return f" Codigo: {codigo}." if codigo else ""
+
+
 def _diagnostico_financeiro(registros_a: list[dict]) -> list[MotivoDivergencia]:
     motivos = []
     for reg in registros_a:
@@ -283,7 +300,7 @@ def _diagnostico_financeiro(registros_a: list[dict]) -> list[MotivoDivergencia]:
             if valor_restante > 0.01:
                 motivos.append(MotivoDivergencia(
                     causa=causa,
-                    descricao=_DESCRICOES_FINANCEIRO.get(causa, "Divergencia nao classificada."),
+                    descricao=_DESCRICOES_FINANCEIRO.get(causa, "Divergencia nao classificada.") + _ref_financeiro_fallback(reg),
                     registros_afetados=[reg],
                     valor_total_impactado=valor_restante,
                 ))
@@ -307,11 +324,12 @@ def _diagnostico_financeiro(registros_a: list[dict]) -> list[MotivoDivergencia]:
 
             if lancamentos_manuais or lancamentos_titulo_existe:
                 if lancamentos_manuais:
+                    refs_manuais = _referencia_titulos(lancamentos_manuais, "documento")
                     motivos.append(MotivoDivergencia(
                         causa="LANCAMENTO_MANUAL",
                         descricao=(
-                            "O lançamento na razão contábil não tem chave de origem (CT2_KEY) -- "
-                            "foi um lançamento manual/direto, não gerado a partir de um título do "
+                            f"Lançamento(s) {refs_manuais}: não tem(êm) chave de origem (CT2_KEY) -- "
+                            "foi(ram) lançamento(s) manual/direto, não gerado(s) a partir de um título do "
                             "Financeiro, então não há título correspondente a procurar."
                         ),
                         registros_afetados=lancamentos_manuais,
@@ -319,13 +337,14 @@ def _diagnostico_financeiro(registros_a: list[dict]) -> list[MotivoDivergencia]:
                     ))
 
                 if lancamentos_titulo_existe:
+                    refs_existe = _referencia_titulos(lancamentos_titulo_existe, "documento")
                     motivos.append(MotivoDivergencia(
                         causa="TITULO_EXISTE_FORA_DO_MATCH",
                         descricao=(
-                            "O lançamento existe na razão contábil e o título financeiro que o "
-                            "originou realmente existe no Financeiro -- só não foi casado pelo "
-                            "critério automático de data/valor (provável diferença entre data de "
-                            "emissão e data de contabilização, ou tolerância de valor)."
+                            f"Lançamento(s) {refs_existe}: o título financeiro que o(s) originou "
+                            "realmente existe no Financeiro -- só não foi casado pelo critério "
+                            "automático de data/valor (provável diferença entre data de emissão e "
+                            "data de contabilização, ou tolerância de valor)."
                         ),
                         registros_afetados=lancamentos_titulo_existe,
                         valor_total_impactado=_valor_lancamentos(lancamentos_titulo_existe),
@@ -338,7 +357,7 @@ def _diagnostico_financeiro(registros_a: list[dict]) -> list[MotivoDivergencia]:
                 if valor_restante > 0.01:
                     motivos.append(MotivoDivergencia(
                         causa=causa,
-                        descricao=_DESCRICOES_FINANCEIRO.get(causa, "Divergencia nao classificada."),
+                        descricao=_DESCRICOES_FINANCEIRO.get(causa, "Divergencia nao classificada.") + _ref_financeiro_fallback(reg),
                         registros_afetados=[reg],
                         valor_total_impactado=valor_restante,
                     ))
@@ -346,7 +365,7 @@ def _diagnostico_financeiro(registros_a: list[dict]) -> list[MotivoDivergencia]:
 
         motivos.append(MotivoDivergencia(
             causa=causa,
-            descricao=_DESCRICOES_FINANCEIRO.get(causa, "Divergencia nao classificada."),
+            descricao=_DESCRICOES_FINANCEIRO.get(causa, "Divergencia nao classificada.") + _ref_financeiro_fallback(reg),
             registros_afetados=[reg],
             valor_total_impactado=round(valor, 2),
         ))
@@ -365,38 +384,40 @@ def _diagnostico_bancario(registros_a: list[dict], registros_b: list[dict]) -> l
     for r in registros_b:
         por_doc_b.setdefault(_doc_key(r), []).append(r)
 
-    grupos: dict[str, dict] = {}
-
-    def _registrar(causa: str, descricao: str, registro: dict, valor: float):
-        g = grupos.setdefault(causa, {"descricao": descricao, "registros": [], "valor": 0.0})
-        g["registros"].append(registro)
-        g["valor"] = round(g["valor"] + valor, 2)
-
+    # Um motivo por lancamento (nao agrupado por causa) para que o numero do
+    # documento apareca sempre na descricao -- mesmo nivel de detalhe que o
+    # diagnostico fiscal ja usa por NF (ver _diagnostico_fiscal).
+    motivos: list[MotivoDivergencia] = []
     for reg in registros_a:
         valor = _valor_registro(reg)
         chave = _doc_key(reg)
         candidatos = por_doc_b.get(chave, []) if chave != "0" else []
+        docs = _documentos([reg], "numero", "documento_extraido", "chave_documento")
+        doc_txt = f"Documento {docs[0]}" if docs else "Lancamento sem numero de documento identificado"
 
         if not candidatos:
-            _registrar(
-                "documento_ausente",
-                "Nao ha lancamento com o mesmo numero de documento do outro lado dentro do "
-                "periodo analisado.",
-                reg, valor,
-            )
+            motivos.append(MotivoDivergencia(
+                causa="documento_ausente",
+                descricao=(
+                    f"{doc_txt}: nao ha lancamento com o mesmo numero de documento do outro "
+                    "lado dentro do periodo analisado."
+                ),
+                registros_afetados=[reg],
+                valor_total_impactado=round(valor, 2),
+            ))
         else:
             valor_candidato = _valor_registro(candidatos[0])
-            _registrar(
-                "valor_divergente",
-                "Existe lancamento com o mesmo numero de documento do outro lado, mas o valor "
-                f"diverge (lado A={valor:.2f}, lado B={valor_candidato:.2f}).",
-                reg, valor,
-            )
+            motivos.append(MotivoDivergencia(
+                causa="valor_divergente",
+                descricao=(
+                    f"{doc_txt}: existe lancamento com o mesmo numero de documento do outro "
+                    f"lado, mas o valor diverge (lado A={valor:.2f}, lado B={valor_candidato:.2f})."
+                ),
+                registros_afetados=[reg],
+                valor_total_impactado=round(valor, 2),
+            ))
 
-    return [
-        MotivoDivergencia(causa=c, descricao=g["descricao"], registros_afetados=g["registros"], valor_total_impactado=g["valor"])
-        for c, g in grupos.items()
-    ]
+    return motivos
 
 
 def _diagnostico_estoque(registros_a: list[dict], registros_b: list[dict]) -> list[MotivoDivergencia]:

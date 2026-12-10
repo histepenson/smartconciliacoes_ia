@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from db import SessionLocal  # noqa: E402
+from models import Documento  # noqa: E402
 from services import documento_service  # noqa: E402
 
 _KNOWLEDGE_DIR = Path(__file__).resolve().parent.parent / "knowledge"
@@ -19,9 +20,12 @@ _KNOWLEDGE_DIR = Path(__file__).resolve().parent.parent / "knowledge"
 _ARQUIVOS: dict[str, tuple[str, str]] = {
     "pre_conferencia.md": ("Pré-Conferência CT2 x SFT", "fiscal"),
     "nota_sft.md": ("Diagnóstico de nota SFT individual", "nota_sft"),
-    "financeiro.md": ("Conciliação Financeira (A Receber / A Pagar)", "financeiro"),
+    "financeiro.md": ("Conciliação de Fornecedores e Clientes (A Pagar / A Receber)", "financeiro"),
     "bancario.md": ("Conciliação Bancária", "bancario"),
     "estoque.md": ("Conciliação de Estoque (Kardex x Razão)", "estoque"),
+    "impostos.md": ("Conciliação de Impostos (Razão x SFT)", "impostos"),
+    "folha.md": ("Conferência da Folha", "folha"),
+    "leasing.md": ("Conferência de Leasing (BBC)", "leasing"),
 }
 
 
@@ -37,6 +41,18 @@ def main() -> None:
                 print(f"[SKIP] {nome_arquivo} nao encontrado em knowledge/")
                 continue
             conteudo = caminho.read_text(encoding="utf-8")
+            # Versao anterior do mesmo arquivo (mesmo dominio, global, origem
+            # "arquivo") com conteudo diferente: remove antes de ingerir, para o
+            # RAG nao ficar com o texto velho e o novo ao mesmo tempo. Documentos
+            # adicionados por outra origem (MCP/tela) nao sao tocados.
+            novo_hash = documento_service._hash_conteudo(conteudo)
+            antigos = db.query(Documento).filter(
+                Documento.dominio == dominio, Documento.empresa_id.is_(None),
+                Documento.origem == "arquivo", Documento.hash != novo_hash,
+            ).all()
+            for antigo in antigos:
+                documento_service.remover_documento(db, antigo.id)
+                print(f"[DEL] versao anterior id={antigo.id} ({antigo.titulo})")
             documento = documento_service.criar_documento(
                 db, titulo=titulo, dominio=dominio, conteudo=conteudo, empresa_id=None, origem="arquivo"
             )

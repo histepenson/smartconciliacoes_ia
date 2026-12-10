@@ -18,7 +18,7 @@ router = APIRouter(
     prefix="/v1/conhecimento", tags=["Base de Conhecimento (RAG)"], dependencies=[Depends(verificar_api_key)]
 )
 
-Dominio = Literal["fiscal", "financeiro", "bancario", "estoque", "impostos", "nota_sft"]
+Dominio = Literal["fiscal", "financeiro", "bancario", "estoque", "impostos", "nota_sft", "folha", "leasing"]
 
 
 class DocumentoCreate(BaseModel):

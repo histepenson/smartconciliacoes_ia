@@ -2,41 +2,46 @@
 
 ## 1. O que é
 
-Confronto entre o extrato bancário (FINR470) e o razão contábil da conta banco (CTBR400). Implementado em `tools/banco/calc_diferencas_banco.py`.
+Confronto entre a movimentação bancária do Protheus e o razão contábil da conta banco:
 
-## 2. Regra de equivalência
+| Lado | Fonte | Conteúdo |
+|------|-------|----------|
+| **Extrato** | FINR470 (movimento bancário — SE5 da conta) | Entradas e saídas por data, documento e histórico |
+| **Razão** | CTBR400 (razão da conta contábil do banco) | Débitos e créditos da conta |
 
-```
-Entrada no extrato  = Débito no razão
-Saída no extrato    = Crédito no razão
-```
+A conta é escolhida pelo cadastro de bancos (SA6): banco, agência, conta e filial; a conta contábil é a do banco
+(`A6_CONTA`). Implementado em `tools/banco/calc_diferencas_banco.py`.
 
-## 3. Agrupamento por dia
+## 2. Regra de casamento
 
-Extrato e razão são agrupados por dia (`DD/MM/YYYY`):
+- **Entrada no extrato = débito no razão**; **saída no extrato = crédito no razão**.
+- Agrupamento por dia: `dif_entradas = débitos − entradas`, `dif_saidas = créditos − saídas`. Dia conciliado
+  quando as duas diferenças são ≤ R$ 0,01.
+- Matching individual: documento + valor exato (±0,01), soma de lançamentos do mesmo documento, soma de documentos
+  relacionados.
 
-```
-dif_entradas = debitos_razao - entradas_extrato
-dif_saidas   = creditos_razao - saidas_extrato
-```
+## 3. Causas de diferença — como reconhecer, onde investigar, o que fazer
 
-Um dia é conciliado quando `|dif_entradas| <= 0.01` **e** `|dif_saidas| <= 0.01`. Threshold de R$ 0,01 é o mesmo usado no resumo geral (diferente do caso financeiro, aqui não há a divergência de 1.00 documentada em outro lugar).
+| Causa | Como reconhecer | Onde investigar no Protheus | Ação |
+|-------|-----------------|-----------------------------|------|
+| Movimento não contabilizado | Movimento só no extrato | SE5 com `E5_LA` vazio (contabilização off-line pendente) | Rodar a contabilização off-line do financeiro (FINA370) para o período |
+| Lançamento manual no razão | Lançamento só no razão, sem documento financeiro | CT2 com LP manual / sem CT2_ORIGEM | Confirmar o lançamento; se for tarifa/juros, registrar o movimento no financeiro |
+| Tarifa, IOF, juros sem movimento | Valores pequenos e recorrentes só no razão ou só no extrato | SE5 tipo tarifa; CT2 manual | Lançar o movimento faltante no lado correspondente |
+| Data diferente | Mesmo valor/documento em dias diferentes; o total do período bate | `E5_DATA`/`E5_DTDISPO` × `CT2_DATA` | Diferença de data (compensação, disponibilidade); confirmar e conciliar manualmente |
+| Transferência entre contas | Entrada e saída do mesmo valor na mesma data em contas de banco diferentes | SE5 `E5_TIPODOC = 'TR'` | Conferir se a contrapartida foi contabilizada na conta certa |
+| Estorno | Movimento e estorno de mesmo valor (lado oposto) | SE5 `E5_TIPODOC = 'ES'`, CT2 de estorno | Par se anula; diferença só se um dos lados não tiver o estorno |
+| Lançamento consolidado | Um lançamento no razão equivale à soma de vários movimentos do dia | Histórico do CT2 | Conciliado pela soma; citar o valor do dia, não um documento |
+| Conta contábil errada | Movimento contabilizado em outra conta | `A6_CONTA` do banco, conta da natureza (`ED_CONTA`) | Reclassificar o lançamento |
+| Filial diferente | Movimentos de outra filial no extrato ou no razão | Parâmetro de filial das cargas | Recarregar com a mesma filial dos dois lados |
+| Período das cargas diferente | Lançamentos no início/fim do período sem par | Parâmetros data_ini/data_fim | Recarregar com o mesmo período |
 
-## 4. Matching individual
+## 4. Armadilhas
 
-Além do agrupamento por dia, o sistema tenta casar registro a registro por número de documento e valor:
-- Match exato (documento + valor, tolerância 0,01)
-- Match por soma de valores do mesmo documento (várias parcelas/lançamentos do mesmo documento somando o valor do extrato)
-- Match por soma de documentos relacionados
+- Saldo inicial: diferença que já existia no mês anterior aparece em todos os dias; conferir o saldo anterior.
+- Cheques: o extrato pode registrar na compensação e a contabilidade na emissão.
+- Aplicação e resgate: podem ser contabilizados na conta de aplicação, não na conta movimento.
 
-## 5. Causas mais comuns e ações recomendadas
+## 5. Regras para a explicação
 
-- **Documento ausente de um lado** — o lançamento existe no extrato mas não no razão (ou vice-versa). Causa típica: lançamento bancário ainda não contabilizado (atraso no lançamento contábil) ou tarifa/juros bancário lançado só no extrato sem contrapartida contábil. Ação: verificar se o lançamento contábil correspondente já foi feito no período.
-- **Valor divergente no mesmo documento** — o documento aparece nos dois lados mas com valores diferentes. Causa típica: uma das partes lançou valor bruto e a outra valor líquido de tarifa, ou houve estorno parcial. Ação: conferir se há tarifa/IOF/desconto que explique a diferença.
-- **Dia com diferença mas sem documento específico identificado** — quando o desbalanceamento é por dia e não por documento individual, pode ser causado por lançamentos consolidados (várias transações do dia agrupadas em um único lançamento contábil) — cite o valor total do dia, não tente inventar um documento específico se ele não estiver no diagnóstico.
-
-## O que NÃO fazer na análise
-
-- Não inventar número de documento, banco ou data que não estejam no diagnóstico recebido.
-- Sempre citar o número de documento quando presente na descrição do motivo (nunca resumir só pelo valor).
-- Ser conciso: no máximo 2 frases.
+- Citar sempre o número do documento quando existir; para diferença só por dia, citar a data e o valor do dia.
+- Não inventar documento, banco, data ou conta que não estejam nos dados.

@@ -20,6 +20,13 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-4o-mini"
 
+    # Agente com ferramentas (Claude) -- hoje usado na conciliacao de impostos.
+    # Sem ANTHROPIC_API_KEY, o dominio cai no diagnostico deterministico puro.
+    ANTHROPIC_API_KEY: str = ""
+    ANTHROPIC_MODEL: str = "claude-sonnet-5-5"
+    IA_AGENTE_EFFORT: str = "medium"
+    IA_AGENTE_MAX_PASSOS: int = 8
+
     # RAG -- banco Postgres dedicado (pgvector), segmentado do banco principal
     # do conciliacao-api. Sem isso, a busca de conhecimento fica desabilitada
     # e o diagnostico segue sem contexto adicional (so' o fallback determinístico).

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "smartconciliacoes-ia": {
+      "type": "http",
+      "url": "https://smartconciliacoesiadev-dev.up.railway.app/mcp/",
+      "headers": {
+        "X-API-Key": "${API_KEY}"
+      }
+    }
+  }
+}

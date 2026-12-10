@@ -205,3 +205,17 @@ Quando vários LPs têm o mesmo campo `grupo`, seus registros CT2 são somados e
 - **Não assumir que `total_ct2=0` significa falta de lançamentos** sem verificar o `diagnostico_carga`
 - **Não sugerir recarregar tudo** sem identificar primeiro se é problema de parâmetro (`saldo`, `lote`, `conta`) ou de configuração de LP
 - **Não confundir `ct2_lp vazio` com lançamento não existente** — o lançamento existe, apenas não tem LP vinculado
+
+---
+
+## 11. Lições aprendidas (casos reais)
+
+- **LP é identificado por (código, sequência)**, nunca pela descrição: `ct5_desc` varia entre lançamentos da mesma
+  sequência. A descrição exibida vem do cadastro. (Caso Ander, grupo "AQUISIÇÃO DE FRETE", sequências 062/073/003.)
+- **Data do SFT é a de entrada (`FT_ENTRADA`)**, não a de emissão. Nota emitida num mês e lançada no seguinte só
+  aparece no mês da entrada.
+- **Lote**: o padrão da pré-conferência é `008810`; a carga aceita vários lotes separados por vírgula
+  (ex.: `008810,008820`). Vazio na carga = todos os lotes. Lançamento em lote não carregado vira "só SFT".
+- **Nota cancelada/excluída**: o LP de emissão lança e o LP de exclusão estorna no lado oposto; a nota não fica no
+  SFT. Fica como diferença legítima ("só CT2") que se anula no saldo da conta.
+- **CT2_KEY vazia**: o lançamento só casa pela NF do histórico (fase 3) ou por match manual.

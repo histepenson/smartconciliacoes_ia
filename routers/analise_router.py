@@ -5,7 +5,9 @@ from pydantic import BaseModel
 
 from middleware.auth import verificar_api_key
 from schemas.analise import AnalisarDivergenciaRequest, AnalisarDivergenciaResponse
+from schemas.impostos import AnalisarImpostosRequest
 from services import analise_service, ia_service
+from services.impostos import agente as agente_impostos
 
 router = APIRouter(prefix="/v1/analise", tags=["Analise IA"], dependencies=[Depends(verificar_api_key)])
 
@@ -65,3 +67,11 @@ def diagnosticar_nota_sft(req: DiagnosticoNotaSftRequest):
         empresa_id=req.empresa_id,
     )
     return {"explicacao": explicacao, "fontes": fontes}
+
+
+@router.post(
+    "/impostos",
+    summary="Analisar com IA a conciliacao de impostos (diagnostico + agente com ferramentas)",
+)
+def analisar_impostos(req: AnalisarImpostosRequest):
+    return agente_impostos.analisar(req.model_dump())

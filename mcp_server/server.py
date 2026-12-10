@@ -21,7 +21,7 @@ from mcp.server.fastmcp import FastMCP  # noqa: E402
 from db import SessionLocal  # noqa: E402
 from services import documento_service, rag_service  # noqa: E402
 
-Dominio = Literal["fiscal", "financeiro", "bancario", "estoque", "impostos", "nota_sft"]
+Dominio = Literal["fiscal", "financeiro", "bancario", "estoque", "impostos", "nota_sft", "folha", "leasing"]
 
 mcp = FastMCP("smartconciliacoes-ia", streamable_http_path="/")
 
