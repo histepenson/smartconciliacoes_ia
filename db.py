@@ -14,7 +14,21 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 
 from core.config import settings
 
-engine = create_engine(settings.DATABASE_URL, pool_pre_ping=True) if settings.DATABASE_URL else None
+
+def _normalizar_url(url: str) -> str:
+    """Forca o driver psycopg2 (o instalado em requirements.txt).
+
+    O Railway/Postgres pode entregar a URL como `postgres://` ou
+    `postgresql+psycopg://` (psycopg 3, nao instalado) -- sem isso o
+    servico nao sobe (ModuleNotFoundError: psycopg).
+    """
+    for prefixo in ("postgresql+psycopg://", "postgres://"):
+        if url.startswith(prefixo):
+            return "postgresql+psycopg2://" + url[len(prefixo):]
+    return url
+
+
+engine = create_engine(_normalizar_url(settings.DATABASE_URL), pool_pre_ping=True) if settings.DATABASE_URL else None
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine) if engine else None
 
 Base = declarative_base()
