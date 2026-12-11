@@ -2,10 +2,14 @@ fastapi==0.109.0
 uvicorn==0.27.0
 pandas>=2.2.0
 openpyxl>=3.1.0
-pydantic-settings>=2.0.0
+# pydantic e mcp fixados juntos: o mcp importa uma funcao interna do pydantic
+# (eval_type_backport) que sumiu em versoes novas -- sem pin o deploy quebra
+# com ImportError ao subir. Atualizar os dois juntos e testar o import local.
+pydantic==2.13.4
+pydantic-settings==2.15.0
 python-dotenv>=1.0.0
 openai>=1.50.0
-anthropic>=2.19.0
+anthropic==2.19.0
 
 # RAG -- banco dedicado (Postgres + pgvector) para a base de conhecimento
 sqlalchemy>=2.0.25
@@ -14,4 +18,4 @@ alembic>=1.13.0
 pgvector>=0.3.6
 
 # Servidor MCP (Claude acessa/alimenta a base de conhecimento)
-mcp>=1.2.0
+mcp==1.12.4
