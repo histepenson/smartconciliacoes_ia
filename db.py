@@ -22,10 +22,9 @@ def _normalizar_url(url: str) -> str:
     `postgresql+psycopg://` (psycopg 3, nao instalado) -- sem isso o
     servico nao sobe (ModuleNotFoundError: psycopg).
     """
-    for prefixo in ("postgresql+psycopg://", "postgres://"):
-        if url.startswith(prefixo):
-            return "postgresql+psycopg2://" + url[len(prefixo):]
-    return url
+    import re
+    url = url.strip().strip("\"'")
+    return re.sub(r"^(postgres|postgresql)(\+[a-z0-9_]+)?://", "postgresql+psycopg2://", url, flags=re.I)
 
 
 engine = create_engine(_normalizar_url(settings.DATABASE_URL), pool_pre_ping=True) if settings.DATABASE_URL else None
